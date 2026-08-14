@@ -1,0 +1,70 @@
+# Parsh Constitution
+
+This document is the governing contract for this repository. Every line of code and every architectural decision must be traceable to a principle here. It is a living document: values change only by conscious amendment, recorded at the bottom.
+
+## 1. Radical from-scratch
+
+We build the parser ourselves, end to end, per the published specifications:
+
+- **PDF** per ISO 32000-1/-2.
+- **Excel (XLSX / OOXML)** per ECMA-376.
+
+We do not reference an existing PDF or Excel library, NuGet package, or native binary. Every tokenizer, every structure walker, every decoder is written in this repository. Where the hosting runtime provides a primitive we do not want to reinvent (and only where our dependency policy allows), that allowance is recorded as a Decision in Section 6 — never assumed silently.
+
+## 2. No AI slop
+
+"Slop" is code that looks plausible but has no deliberated reason to exist. Operating definition:
+
+1. Every public API entry point must have a documented intent and a named owner (the design note it was created from) referenced in its docstring or a Decision record.
+2. No speculative abstraction. No generics/DI/service layers added "just in case". If only one legitimate consumer exists, write the concrete thing.
+3. No magic constants without an explanation of where the value comes from (spec section, measurement, or Decision).
+4. No dead branches, no commented-out code, no "TODO for later". Unsupported features are explicitly scoped out in a Decision, and fail loudly at runtime — never silently producing wrong output.
+5. Nothing ships without a fixture: a real, minimal reproduction file plus a test that pins the exact expected markdown output.
+6. AI is allowed to propose. Proposals that cannot cite a spec, a measurement, or a Decision are rejected on arrival.
+
+## 3. The user is the architect
+
+- I propose options with trade-offs and a recommendation. The user decides.
+- No decision is made by default because it is "the common approach". If a default library behavior exists, we know what it is, why we are not copying it, and what we do instead.
+- All consequential decisions are written into the Decisions Register (Section 6) with rationale. The register is the audit trail.
+
+## 4. Correct parsing, honest degradation
+
+- We parse to the spec, not to the happy path.
+- Where a file exercises a feature we have explicitly scoped out, that markdown output must carry a visible, deterministic marker of what was lost (e.g. an inline `> ...` note). Silent loss is forbidden.
+- Malformed input fails with a typed, descriptive exception. Garbage in never produces plausible-looking garbage out.
+
+## 5. LLM-friendliness is the north star
+
+The measure of success is: an LLM consuming our markdown recovers the source document's semantics, structure, and reading order — not just its text.
+
+- Structure that matters is structure we preserve: heading levels, tables as pipe tables, lists, code blocks, emphasis, links, reading order across columns.
+- Formatting must be "proper": valid CommonMark, deterministic, no stray artifacts of the internals (raw PDF operator names, hex escapes, cell coordinates) leaking into output.
+- Lossless enough to reason about the document, lean enough to not waste tokens.
+
+## 6. Decisions Register
+
+Every consequential decision lives here, newest last, with: date, question, options considered, decision, rationale, who decided.
+
+| Date | Question | Options Considered | Decision | Rationale | Decided By |
+| ---- | -------- | ------------------ | -------- | --------- | ---------- |
+| 2026-08-13 | Dependency policy | (1) BCL allowed for ZIP/encodings, (2) BCL except compression, (3) Truly zero deps | **BCL allowed (ZIP, encodings)** | Compression and text encoding are infrastructure, not document semantics. From-scratch DEFLATE adds months without LLM value. | User |
+| 2026-08-13 | Excel format scope | (1) xlsx/OOXML only, (2) xlsx first + xls roadmap, (3) Both now | **Both xlsx and .xls (BIFF8) now** | User requirement: legacy .xls must be supported from day one. | User |
+| 2026-08-13 | PDF format scope | (1) Text-layer incl. modern, (2) Classic xref only, (3) Add OCR later | **Text-layer PDFs incl. modern (xref streams, object streams, ToUnicode)** | Covers Word/Chrome/LaTeX output. Scanned PDFs explicitly out of scope (no text layer → no meaningful markdown without OCR). | User |
+| 2026-08-13 | Markdown fidelity | (1) Full structure detection, (2) Sensible structure only, (3) Lean linear text | **Full structure detection** | North star: LLM recovers semantics. Headings, pipe tables, lists, code blocks, column reading order, merged cells all required. | User |
+| 2026-08-13 | Target framework | (1) net8.0, (2) netstandard2.0, (3) net10 | **net10.0** | User chose latest. | User |
+
+---
+
+## 7. Progress order (how we build)
+
+1. Output contract: the exact markdown shape rules (Section 5) — written before parsers exist.
+2. Fixture corpus: minimal real files (generated by us, in-repo) plus tests pinning expected output.
+3. Parser internals per spec, bottom up, each layer testable in isolation.
+4. Writer and integration collision.
+5. Verify determinism and loss markers on the full corpus.
+
+## 8. Amendment log
+
+| Date | Amendment | Ratified by |
+| ---- | --------- | ----------- |
