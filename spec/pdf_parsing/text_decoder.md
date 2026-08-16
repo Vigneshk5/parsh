@@ -1,0 +1,304 @@
+# Text Decoder Specification
+
+> PDF text decoding per ISO 32000-1:2008 §9.6, §10.2, §10.3.
+
+## Purpose
+
+The text decoder converts character codes (bytes) from PDF content streams into Unicode strings. PDF uses a complex font encoding system that requires:
+
+1. **Font encoding** — mapping character codes to glyph IDs
+2. **CMap** — mapping character codes to Unicode code points
+3. **ToUnicode CMap** — reverse mapping from character codes to Unicode
+
+## Text Extraction Model
+
+```
+┌─────────────────────┐
+│ Content Stream       │
+│ (byte sequence)      │
+└──────────┬──────────┘
+           │
+           ▼
+┌─────────────────────┐
+│ Character Codes      │  ← Bytes from content stream operators (TJ, Tj, etc.)
+│ (raw bytes)          │
+└──────────┬──────────┘
+           │
+           ▼
+┌─────────────────────┐
+│ Font Encoding        │  ← /Encoding or /ToUnicode from font dictionary
+│ (code → glyph/uni)  │
+└──────────┬──────────┘
+           │
+           ▼
+┌─────────────────────┐
+│ Unicode String       │  ← Final decoded text
+│ (UTF-16 or UTF-8)   │
+└─────────────────────┘
+```
+
+## Font Dictionary Structure
+
+```
+<<
+  /Type /Font
+  /Subtype /Type1
+  /BaseFont /Helvetica
+  /Encoding /WinAnsiEncoding
+  /ToUnicode 10 0 R       ← Optional CMap for Unicode mapping
+>>
+```
+
+### Font Subtypes (Text-Relevant)
+
+| Subtype | Description | Decoding Approach |
+|---------|-------------|-------------------|
+| `/Type1` | PostScript Type 1 | Encoding array or predefined |
+| `/TrueType` | TrueType outlines | Encoding array or cmap table |
+| `/Type0` | Composite font (CIDFont parent) | DescendantFonts with CMap |
+| `/CIDFontType0` | CIDFont (Type 0 outlines) | CID to GID mapping |
+| `/CIDFontType2` | CIDFont (TrueType outlines) | CID to GID mapping |
+
+## Encoding Types
+
+### Predefined Encodings
+
+| Encoding Name | Description |
+|---------------|-------------|
+| `/WinAnsiEncoding` | Windows Latin-1 (CP1252) |
+| `/MacRomanEncoding` | Macintosh Roman |
+| `/MacExpertEncoding` | Macintosh Expert |
+| `/StandardEncoding` | PDF standard |
+| `/PdfDocEncoding` | PDF document encoding |
+
+### Differences Array
+
+The `/Encoding` dictionary can include a `/Differences` array:
+
+```
+/Encoding <<
+  /Type /Encoding
+  /BaseEncoding /WinAnsiEncoding
+  /Differences [65 /Aacute /Abreve]
+>>
+```
+
+Format: `[code1 name1 name2 ... code2 name3 ...]`
+
+- `code1` = starting character code (integer)
+- `name1 name2 ...` = glyph names for sequential codes starting at code1
+
+## CMap Structure (§9.7)
+
+CMaps are PDF objects that map character codes to character identifiers (CIDs) or Unicode values.
+
+### CMap Syntax
+
+```
+/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+/CMapName /Adobe-Identity-UCS def
+/CMapType 2 def
+1 begincodespacerange
+<00> <FF>
+endcodespacerange
+4 beginbfchar
+<0041> <0041>
+<0042> <0042>
+<0061> <0061>
+<0062> <0062>
+endbfchar
+endcmap
+end
+end
+```
+
+### CMap Sections
+
+| Section | Purpose |
+|---------|---------|
+| `begincodespacerange` | Defines valid byte range(s) for character codes |
+| `beginbfchar` | One-to-one mappings: `<src> <dst>` |
+| `beginbfrange` | Range mappings: `<low> <high> <dst>` (sequential Unicode values) |
+| `beginchar` | Legacy CID mappings (not Unicode) |
+| `beginnotdefchar` | Mappings for undefined characters |
+
+### BFChar (Unicode Mapping)
+
+```
+beginbfchar
+<0041> <0041>      ← Code 0x41 maps to U+0041 ('A')
+<00E9> <00E9>      ← Code 0xE9 maps to U+00E9 ('é')
+endbfchar
+```
+
+### BFRange (Unicode Range Mapping)
+
+```
+beginbfrange
+<0041> <005A> <0041>   ← Codes 0x41-0x5A map to U+0041-U+005A ('A'-'Z')
+<0061> <007A> <0061>   ← Codes 0x61-0x7A map to U+0061-U+007A ('a'-'z')
+endbfrange
+```
+
+## Composite Fonts (Type0)
+
+Composite fonts use a two-level mapping:
+
+```
+Character Code → CID (via CMap) → GID (via CIDFont) → Glyph
+```
+
+### Type0 Font Structure
+
+```
+<<
+  /Type /Font
+  /Subtype /Type0
+  /BaseFont /SimSun
+  /Encoding /UniGB-UCS2-H     ← CMap name for encoding
+  /DescendantFonts [
+    <<
+      /Type /Font
+      /Subtype /CIDFontType2
+      /BaseFont /SimSun
+      /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 2 >>
+      /DW 1000                 ← Default width
+      /W [...]                 ← Width array
+    >>
+  ]
+  /ToUnicode 15 0 R            ← Reverse mapping CMap
+>>
+```
+
+### CMap Names (Predefined)
+
+| CMap Name | Mapping |
+|-----------|---------|
+| `/UniGB-UCS2-H` | GB1 (simplified Chinese) → Unicode (horizontal) |
+| `/UniGB-UCS2-V` | GB1 (simplified Chinese) → Unicode (vertical) |
+| `/UniCNS-UCS2-H` | Taiwan (traditional Chinese) → Unicode |
+| `/UniJIS-UCS2-H` | Japan → Unicode |
+| `/UniKS-UCS2-H` | Korea → Unicode |
+
+## ToUnicode CMap
+
+The `/ToUnicode` key in a font dictionary provides a CMap that maps character codes directly to Unicode. This is the primary mechanism for text extraction.
+
+### When Present
+
+- Most modern PDFs include `/ToUnicode`.
+- Generated by Word, Chrome, LaTeX, etc.
+
+### When Absent
+
+- Older PDFs may lack `/ToUnicode`.
+- Fallback to encoding array + predefined encoding.
+- If no encoding available → emit `LossMarkerBlock`.
+
+## Decoding Algorithm
+
+```
+Input: byte[] characterCodes, PdfDictionary fontDict
+
+1. Get ToUnicode CMap from fontDict
+   → If present, use it for direct Unicode mapping
+
+2. Else, get /Encoding from fontDict
+   → If predefined (e.g., /WinAnsiEncoding), use mapping table
+   → If dictionary with /Differences, apply differences
+
+3. For each character code:
+   a. Look up in CMap → get Unicode code point(s)
+   b. If CMap not available, look up in encoding → get glyph name → map to Unicode
+   c. If neither available → emit loss marker
+
+4. Return decoded Unicode string
+```
+
+## Public API
+
+### `TextDecoder`
+
+```csharp
+public sealed class TextDecoder
+{
+    public TextDecoder(PdfObjectParser objectParser);
+
+    public string Decode(ReadOnlySpan<byte> characterCodes, PdfDictionary fontDictionary);
+    public string DecodeFromStream(ReadOnlyMemory<byte> textBytes, PdfDictionary fontDictionary);
+
+    // Low-level
+    public CMap ParseCMap(PdfObject cmapObject);
+    public IReadOnlyDictionary<int, int> BuildEncodingMap(PdfDictionary fontDict);
+}
+```
+
+### `CMap`
+
+```csharp
+public sealed class CMap
+{
+    public IReadOnlyList<CodeSpaceRange> CodeSpaceRanges { get; }
+    public IReadOnlyDictionary<int, int> BfCharMap { get; }      // code → unicode
+    public IReadOnlyList<BfRange> BfRanges { get; }
+
+    public int MapCharacterCode(int code);
+    public bool TryMapCharacterCode(int code, out int unicode);
+}
+
+public readonly struct CodeSpaceRange
+{
+    public int Low { get; }
+    public int High { get; }
+}
+
+public readonly struct BfRange
+{
+    public int SrcCodeLow { get; }
+    public int SrcCodeHigh { get; }
+    public int DstUnicodeLow { get; }
+}
+```
+
+### `FontEncoding`
+
+```csharp
+public sealed class FontEncoding
+{
+    public static FontEncoding WinAnsi { get; }
+    public static FontEncoding MacRoman { get; }
+    public static FontEncoding StandardEncoding { get; }
+    public static FontEncoding PdfDocEncoding { get; }
+
+    public int GetUnicode(int charCode);
+    public int GetUnicode(string glyphName);
+}
+```
+
+## Error Conditions
+
+| Condition | Behavior |
+|-----------|----------|
+| Missing CMap and encoding | Emit `LossMarkerBlock` with `LossSeverity.Warning` |
+| Unknown glyph name | Emit `LossMarkerBlock` with `LossSeverity.Info` |
+| Invalid CMap syntax | Throw `PdfTextDecodeException` |
+| Unsupported CMap operator | Emit `LossMarkerBlock` with `LossSeverity.Info` |
+
+## Implementation Notes
+
+1. **Lazy CMap parsing** — CMaps are parsed on first use, not eagerly.
+2. **CMap caching** — parsed CMaps are cached by object number.
+3. **Encoding tables** — predefined encodings are static lookup tables.
+4. **Multi-byte codes** — composite fonts may use 2-byte character codes.
+5. **Glyph names** — use Adobe Glyph List for name-to-Unicode mapping.
+
+## Reference
+
+- ISO 32000-1:2008, §9.6 — Extraction of text content
+- ISO 32000-1:2008, §9.7 — CMaps
+- ISO 32000-1:2008, §10.2 — Font type 1
+- ISO 32000-1:2008, §10.3 — Composite fonts (Type0)
+- Adobe Glyph List Specification
